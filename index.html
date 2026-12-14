@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>跳躍生物力學 Jump Biomechanics</title>
+<style>
+:root{--bg:#0f172a;--card:#1e293b;--ink:#f1f5f9;--mut:#94a3b8;--acc:#f59e0b;--acc2:#38bdf8;--ok:#34d399;--line:#334155}
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,"Noto Sans TC","PingFang TC",sans-serif;background:linear-gradient(160deg,#0f172a,#1e1b4b);color:var(--ink)}
+.wrap{max-width:1080px;margin:0 auto;padding:16px}
+header{padding:22px 4px 8px}h1{margin:0;font-size:clamp(26px,6vw,42px)}h1 span{color:var(--acc)}
+.sub{color:var(--mut);line-height:1.6}.badge{display:inline-block;border:1px solid var(--acc);color:var(--acc);border-radius:999px;padding:2px 10px;font-size:12px;margin-right:6px}
+.grid{display:grid;grid-template-columns:1fr;gap:14px}@media(min-width:820px){.grid{grid-template-columns:360px 1fr}}
+.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:16px}
+label{display:block;margin:14px 0 4px;font-size:14px}label b{color:var(--acc2);float:right}
+input[type=range]{width:100%;accent-color:var(--acc);height:28px}
+button{background:var(--acc);color:#111827;border:0;border-radius:10px;padding:12px 16px;font-weight:700;font-size:15px;cursor:pointer;width:100%;margin-top:12px}
+button.alt{background:transparent;color:var(--acc2);border:1px solid var(--acc2)}
+canvas{width:100%;height:auto;background:#0b1220;border-radius:12px;border:1px solid var(--line)}
+.stats{display:grid;grid-template-columns:repeat(2,1fr);gap:10px;margin-top:12px}@media(min-width:620px){.stats{grid-template-columns:repeat(3,1fr)}}
+.stat{background:#0b1220;border:1px solid var(--line);border-radius:12px;padding:10px}.stat small{color:var(--mut);display:block}.stat strong{font-size:20px;color:var(--acc)}
+.note{color:var(--mut);font-size:13px;line-height:1.7}code{color:var(--acc2)}
+footer{color:var(--mut);font-size:12px;line-height:1.7;padding:22px 4px;border-top:1px solid var(--line);margin-top:18px}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header>
+<span class="badge">教學示意模型</span><span class="badge">示意</span>
+<h1>跳躍生物力學 <span>Jump Biomechanics</span></h1>
+<p class="sub">反向跳（countermovement jump）分段模擬：調整下蹲深度、手臂擺動與下肢剛度，在關節力矩上限下尋找最高起跳。質心以 1 ms 步進積分，肌力受力量—長度、力量—速度、活化速率與力矩上限共同限制；起跳後高度由 <code>h = v² / 2g</code> 決定。</p>
+</header>
+<div class="grid">
+<section class="card" aria-label="參數控制">
+<h2>參數</h2>
+<label>體重 mass <b id="v-mass"></b></label><input id="in-mass" type="range" min="45" max="110" step="1" value="70">
+<label>下蹲深度 depth <b id="v-depth"></b></label><input id="in-depth" type="range" min="0.10" max="0.60" step="0.01" value="0.35">
+<label>手臂擺動 arm swing <b id="v-arm"></b></label><input id="in-arm" type="range" min="0" max="1" step="0.05" value="0.7">
+<label>下肢剛度 stiffness <b id="v-stiffness"></b></label><input id="in-stiffness" type="range" min="8" max="30" step="1" value="18">
+<label>總下肢力矩上限 torque limit <b id="v-torque"></b></label><input id="in-torque" type="range" min="160" max="480" step="10" value="300">
+<button id="btn-opt" type="button">最佳化深度 × 手臂 × 剛度</button>
+<button id="btn-anim" class="alt" type="button">播放起跳動畫（示意）</button>
+<p class="note" id="opt-out">最佳化以格點搜尋模擬每組參數，力矩超過上限的出力會被截斷（cap），因此峰值力矩永遠不超過上限；太深或太硬會受力量—長度與力矩截斷懲罰，存在內部最佳點。</p>
+</section>
+<section class="card">
+<h2>分段姿態與地面反作用力（示意）</h2>
+<canvas id="cv" width="720" height="420" aria-label="跳躍姿態示意圖"></canvas>
+<div class="stats">
+<div class="stat"><small>跳躍高度 jump height</small><strong id="s-h">–</strong></div>
+<div class="stat"><small>起跳速度 takeoff velocity</small><strong id="s-v">–</strong></div>
+<div class="stat"><small>推蹬時間 push time</small><strong id="s-t">–</strong></div>
+<div class="stat"><small>峰值地面反作用力</small><strong id="s-f">–</strong></div>
+<div class="stat"><small>峰值力矩 / 上限</small><strong id="s-tq">–</strong></div>
+<div class="stat"><small>推蹬作功 work</small><strong id="s-w">–</strong></div>
+</div>
+<p class="note">下圖：固定其餘參數時，跳高隨下蹲深度的變化（示意曲線）。淺蹲推蹬距離不足；深蹲力矩臂變大、力量—長度不利，高度反而下降。</p>
+<canvas id="cv2" width="720" height="240" aria-label="深度掃描曲線"></canvas>
+</section>
+</div>
+<footer>
+免責聲明：本頁為非營利教育用途，教學示意模型，非醫療/訓練專業建議。分段姿態、力矩臂、肌力曲線與剛度效應皆為簡化示意，未經個人量測校準，不可用於診斷、復健或訓練處方；如有疼痛或傷病請諮詢合格醫療與運動專業人員。
+</footer>
+</div>
+<script>
+(function(){
+"use strict";
+var G=9.81;
+var DEFAULTS={mass:70,depth:0.35,arm:0.7,stiffness:18,torqueLimit:300};
+function clamp(x,a,b){return Math.min(b,Math.max(a,x));}
+function jumpHeight(v){return v<=0?0:(v*v)/(2*G);}
+function takeoffVelocityForHeight(h){return h<=0?0:Math.sqrt(2*G*h);}
+// Effective moment arm (m) grows as the COM drops: deeper squat = larger joint torque per unit force.
+function momentArm(y){return 0.10+0.38*Math.max(0,-y);}
+// Simplified segment pose (示意): joint flexion angles derived from COM height y (m, 0=standing).
+function segmentPose(y,armPhase){
+  var flex=clamp(-y/0.55,0,1); // 0 standing .. 1 deep
+  var knee=175-125*flex, hip=175-105*flex, ankle=90+32*flex;
+  if(y>0){knee=178;hip=178;ankle=90+55*clamp(y/0.12,0,1);} // plantar-flexion at takeoff
+  return {kneeDeg:knee,hipDeg:hip,ankleDeg:ankle,flexion:flex,
+          armDeg:-160+220*clamp(armPhase||0,0,1)};
+}
+// Joint torque split (示意 proportions of total lower-limb torque).
+function jointTorques(force,y){
+  var total=force*momentArm(y);
+  return {total:total,hip:total*0.38,knee:total*0.42,ankle:total*0.20};
+}
+function simulateCMJ(p){
+  p=p||{};var mass=p.mass||DEFAULTS.mass,depth=clamp(p.depth==null?DEFAULTS.depth:p.depth,0.05,0.7),
+      arm=clamp(p.arm==null?DEFAULTS.arm:p.arm,0,1),
+      stiff=clamp(p.stiffness==null?DEFAULTS.stiffness:p.stiffness,4,40),
+      torqueLimit=p.torqueLimit||DEFAULTS.torqueLimit;
+  var dt=0.001,y=-depth,v=0,t=0,peakF=0,peakT=0,work=0,cappedTime=0,series=[];
+  // Deep positions and excessive stiffness reduce usable force (force-length / yielding limits, 示意).
+  var Fmax=mass*(23+5*stiff/30)*(1-0.38*Math.max(0,depth-0.32)/0.28)*(1-0.10*Math.max(0,stiff-24)/6);
+  var tau=0.10-0.05*(stiff/30); // stiffer system activates / recoils faster
+  var success=false;
+  while(t<1.2){
+    var act=0.72+0.28*(1-Math.exp(-t/tau));
+    var fl=Math.exp(-Math.pow((y+0.18)/0.42,2)*0.95);       // force-length
+    var fv=1/(1+Math.max(0,v)/5);                            // force-velocity
+    var F=Fmax*act*fl*fv*(1+0.13*arm);                       // arm swing adds upward impulse
+    F+=mass*G*0.30*(stiff/30)*(depth/0.5)*Math.exp(-t/0.09); // elastic recoil early in push
+    var Fcap=torqueLimit/momentArm(y);
+    if(F>Fcap){F=Fcap;cappedTime+=dt;}
+    var tq=jointTorques(F,y).total;
+    if(F>peakF)peakF=F; if(tq>peakT)peakT=tq;
+    var a=F/mass-G; v+=a*dt; y+=v*dt; work+=F*v*dt; t+=dt;
+    if(series.length===0||t-series[series.length-1].t>=0.01)series.push({t:t,y:y,v:v,F:F,torque:tq});
+    if(y>=0.12){success=v>0;break;}
+    if(t>0.4&&v<0)break;
+  }
+  var vto=success?v:0;
+  return {success:success,takeoffVelocity:vto,height:jumpHeight(vto),pushTime:t,
+          peakForce:peakF,peakTorque:peakT,torqueLimit:torqueLimit,work:work,
+          cappedTime:cappedTime,series:series,
+          params:{mass:mass,depth:depth,arm:arm,stiffness:stiff,torqueLimit:torqueLimit}};
+}
+function optimizeJump(p){
+  p=p||{};var best=null,tried=0;
+  for(var d=0.10;d<=0.601;d+=0.025)for(var a=0;a<=1.001;a+=0.1)for(var s=8;s<=30.1;s+=2){
+    var r=simulateCMJ({mass:p.mass,depth:d,arm:a,stiffness:s,torqueLimit:p.torqueLimit});tried++;
+    if(r.success&&r.peakTorque<=r.torqueLimit+1e-6&&(!best||r.height>best.height))best=r;
+  }
+  if(best)best.tried=tried;
+  return best;
+}
+var state={params:Object.assign({},DEFAULTS),result:null,optimum:null};
+function $(id){return document.getElementById(id);}
+function ctxOf(id){var c=$(id);if(!c||!c.getContext)return null;try{return c.getContext("2d");}catch(e){return null;}}
+function drawPose(poseY,armPhase){
+  var ctx=ctxOf("cv");if(!ctx)return;var W=720,H=420;ctx.clearRect(0,0,W,H);
+  var ground=360,scale=300,cx=250;
+  ctx.strokeStyle="#475569";ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(30,ground);ctx.lineTo(W-30,ground);ctx.stroke();
+  var pose=segmentPose(poseY,armPhase),flex=pose.flexion;
+  var hipY=ground-(0.95+poseY)*scale,hipX=cx-70*flex;
+  var kneeX=cx+55*flex,kneeY=ground-(0.48+poseY*0.45)*scale;
+  var ankleX=cx,ankleY=ground-14-Math.max(0,poseY)*scale;
+  var shX=hipX+95*flex,shY=hipY-150;
+  var armA=(pose.armDeg)*Math.PI/180,handX=shX+105*Math.sin(armA),handY=shY+105*Math.cos(armA);
+  ctx.lineCap="round";ctx.strokeStyle="#f59e0b";ctx.lineWidth=13;
+  ctx.beginPath();ctx.moveTo(ankleX,ankleY);ctx.lineTo(kneeX,kneeY);ctx.lineTo(hipX,hipY);ctx.lineTo(shX,shY);ctx.stroke();
+  ctx.strokeStyle="#38bdf8";ctx.lineWidth=9;ctx.beginPath();ctx.moveTo(shX,shY);ctx.lineTo(handX,handY);ctx.stroke();
+  ctx.fillStyle="#f1f5f9";ctx.beginPath();ctx.arc(shX+8,shY-34,24,0,7);ctx.fill();
+  ctx.fillStyle="#94a3b8";ctx.font="15px system-ui";
+  ctx.fillText("髖 "+Math.round(pose.hipDeg)+"°  膝 "+Math.round(pose.kneeDeg)+"°  踝 "+Math.round(pose.ankleDeg)+"°（示意）",30,32);
+  // force curve from current result
+  var r=state.result;if(r&&r.series.length>1){
+    var x0=430,y0=330,w=250,h=250,maxF=Math.max.apply(null,r.series.map(function(s){return s.F;}))*1.1,maxT=r.series[r.series.length-1].t;
+    ctx.strokeStyle="#334155";ctx.lineWidth=1;ctx.strokeRect(x0,y0-h,w,h);
+    ctx.strokeStyle="#34d399";ctx.lineWidth=3;ctx.beginPath();
+    r.series.forEach(function(s,i){var x=x0+w*s.t/maxT,y=y0-h*s.F/maxF;i?ctx.lineTo(x,y):ctx.moveTo(x,y);});
+    ctx.stroke();ctx.fillStyle="#94a3b8";ctx.fillText("地面反作用力 F(t)",x0,y0-h-10);
+  }
+}
+function drawSweep(){
+  var ctx=ctxOf("cv2");if(!ctx)return;var W=720,H=240;ctx.clearRect(0,0,W,H);
+  var pts=[],maxH=0.01;
+  for(var d=0.10;d<=0.601;d+=0.02){var r=simulateCMJ(Object.assign({},state.params,{depth:d}));pts.push([d,r.height]);if(r.height>maxH)maxH=r.height;}
+  ctx.strokeStyle="#334155";ctx.strokeRect(60,20,W-90,H-60);
+  ctx.strokeStyle="#f59e0b";ctx.lineWidth=3;ctx.beginPath();
+  pts.forEach(function(p,i){var x=60+(W-90)*(p[0]-0.10)/0.50,y=20+(H-60)*(1-p[1]/maxH);i?ctx.lineTo(x,y):ctx.moveTo(x,y);});
+  ctx.stroke();
+  var cx=60+(W-90)*(state.params.depth-0.10)/0.50;
+  ctx.strokeStyle="#38bdf8";ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(cx,20);ctx.lineTo(cx,H-40);ctx.stroke();
+  ctx.fillStyle="#94a3b8";ctx.font="14px system-ui";
+  ctx.fillText("下蹲深度 0.10 m",60,H-14);ctx.fillText("0.60 m",W-90,H-14);
+  ctx.fillText("最高 "+(maxH*100).toFixed(0)+" cm",66,38);
+}
+function render(){
+  var p=state.params;
+  $("v-mass").textContent=p.mass+" kg";$("v-depth").textContent=p.depth.toFixed(2)+" m";
+  $("v-arm").textContent=Math.round(p.arm*100)+"%";$("v-stiffness").textContent=p.stiffness+" kN/m（示意）";
+  $("v-torque").textContent=p.torqueLimit+" N·m";
+  var r=simulateCMJ(p);state.result=r;
+  $("s-h").textContent=r.success?(r.height*100).toFixed(1)+" cm":"未起跳";
+  $("s-v").textContent=r.takeoffVelocity.toFixed(2)+" m/s";
+  $("s-t").textContent=r.pushTime.toFixed(3)+" s";
+  $("s-f").textContent=Math.round(r.peakForce)+" N ("+(r.peakForce/(p.mass*G)).toFixed(2)+"×體重)";
+  $("s-tq").textContent=Math.round(r.peakTorque)+" / "+p.torqueLimit+" N·m";
+  $("s-w").textContent=Math.round(r.work)+" J";
+  drawPose(-p.depth,p.arm*0.4);drawSweep();
+}
+function bind(id,key,parse){var el=$(id);if(el)el.addEventListener("input",function(){state.params[key]=parse(el.value);render();});}
+bind("in-mass","mass",Number);bind("in-depth","depth",Number);bind("in-arm","arm",Number);
+bind("in-stiffness","stiffness",Number);bind("in-torque","torqueLimit",Number);
+var bo=$("btn-opt");if(bo)bo.addEventListener("click",function(){
+  var best=optimizeJump(state.params);state.optimum=best;
+  if(!best)return;
+  state.params.depth=best.params.depth;state.params.arm=best.params.arm;state.params.stiffness=best.params.stiffness;
+  $("in-depth").value=best.params.depth;$("in-arm").value=best.params.arm;$("in-stiffness").value=best.params.stiffness;
+  $("opt-out").textContent="最佳化（搜尋 "+best.tried+" 組）：深度 "+best.params.depth.toFixed(2)+" m、手臂 "+Math.round(best.params.arm*100)+"%、剛度 "+best.params.stiffness+" kN/m → 跳高 "+(best.height*100).toFixed(1)+" cm，峰值力矩 "+Math.round(best.peakTorque)+" N·m ≤ 上限 "+best.torqueLimit+" N·m。";
+  render();
+});
+var ba=$("btn-anim");if(ba)ba.addEventListener("click",function(){
+  if(!ctxOf("cv")||typeof requestAnimationFrame!=="function")return;
+  var r=state.result;if(!r)return;var start=null;
+  function frame(ts){if(!start)start=ts;var k=((ts-start)/1400)%1;
+    var y,armPhase;
+    if(k<0.45){var s=r.series[Math.min(r.series.length-1,Math.floor(k/0.45*r.series.length))];y=s?s.y:-state.params.depth;armPhase=state.params.arm*k/0.45;}
+    else{var f=(k-0.45)/0.55;y=0.12+r.takeoffVelocity*0.55*f-0.5*G*Math.pow(0.55*f,2);armPhase=state.params.arm;}
+    drawPose(y,armPhase);if(k<0.99&&ts-start<1400)requestAnimationFrame(frame);}
+  requestAnimationFrame(frame);
+});
+render();
+window.__app={G:G,DEFAULTS:DEFAULTS,jumpHeight:jumpHeight,takeoffVelocityForHeight:takeoffVelocityForHeight,
+  momentArm:momentArm,segmentPose:segmentPose,jointTorques:jointTorques,
+  simulateCMJ:simulateCMJ,optimizeJump:optimizeJump,state:state};
+})();
+</script>
+</body>
+</html>
